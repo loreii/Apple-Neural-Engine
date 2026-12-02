@@ -110,11 +110,13 @@ module ane_fp16_adder #(
                 final_frac = carry_rne[FRAC_BITS-1:0];
             end
         end else begin
-            // Count leading zeros in math_result[FRAC_BITS:0] for cancellation left-shift
-            for (int i = FRAC_BITS; i >= 0; i--) begin
+            // Count leading zeros in math_result[FRAC_BITS:0] for cancellation left-shift.
+            // Ascending scan, last hit wins = highest set bit. (A descending scan with
+            // `break` is converted by sv2v into a conditional variable and synthesizes
+            // as latches.)
+            for (int i = 0; i <= FRAC_BITS; i++) begin
                 if (math_result[i] == 1'b1) begin
                     lzc = 5'(FRAC_BITS - i);
-                    break;
                 end
             end
             final_exp  = $signed({2'b00, exp_larger}) - $signed({2'b00, lzc});

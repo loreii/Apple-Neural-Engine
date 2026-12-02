@@ -68,6 +68,21 @@ COCOTB_TOPLEVEL     = $(TOP)
 COCOTB_TEST_MODULES = $(TEST)
 SIM_BUILD           = sim_build/$(TOP)
 
+# Optional PSRAM controller mode for psram_ctrl_tb (default quad).
+ifneq ($(strip $(QUAD)),)
+EXTRA_ARGS += -GQUAD=$(QUAD)
+SIM_BUILD   = sim_build/$(TOP)_q$(QUAD)
+endif
+
+# Optional accumulator override for mac_engine (defaults = measured M2).
+ifneq ($(strip $(GRID)$(ACC_W)),)
+GRID  ?= 16
+ACC_W ?= 32
+EXTRA_ARGS += -GGRID=$(GRID) -GACC_W=$(ACC_W)
+SIM_BUILD   = sim_build/$(TOP)_g$(GRID)_a$(ACC_W)
+export GRID ACC_W
+endif
+
 # cocotb 2.x ignores WAVES for verilator; this writes dump.fst
 EXTRA_ARGS += --trace-fst --trace-structs -Wall -Wno-DECLFILENAME
 SIM_ARGS   += --trace
@@ -77,7 +92,7 @@ export PYTHONPATH := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..):$(PYTHONP
 
 include $(shell cocotb-config --makefiles)/Makefile.sim
 
-.PHONY: lint lint-top lint-all test test-psram test-goc test-m2-prod test-m2-conv test-m2-accum test-m2-mac test-soc waves
+.PHONY: lint lint-top lint-all test test-psram test-grid test-goc test-m2-prod test-m2-conv test-m2-accum test-m2-mac test-soc waves
 
 lint:
 	@for top in $(VERIFIED_TOPS); do \
@@ -98,11 +113,19 @@ test:
 	$(MAKE) TOP=ane_epilogue_goc TEST=test_epilogue_goc
 	$(MAKE) TOP=mac_engine TEST=test_mac_engine_m2
 	$(MAKE) TOP=top TEST=test_fpga_top
-	$(MAKE) TOP=psram_ctrl_tb TEST=test_psram_ctrl
+	$(MAKE) test-psram
+	$(MAKE) test-grid
 	$(MAKE) TOP=ane_soc_tb TEST=test_ane_soc
 
 test-psram:
-	$(MAKE) TOP=psram_ctrl_tb TEST=test_psram_ctrl
+	$(MAKE) TOP=psram_ctrl_tb TEST=test_psram_ctrl QUAD=1
+	$(MAKE) TOP=psram_ctrl_tb TEST=test_psram_ctrl QUAD=0
+
+# mac_engine with non-default accumulators, checked against the oracle
+test-grid:
+	$(MAKE) TOP=mac_engine TEST=test_mac_engine_grid GRID=16 ACC_W=32
+	$(MAKE) TOP=mac_engine TEST=test_mac_engine_grid GRID=20 ACC_W=32
+	$(MAKE) TOP=mac_engine TEST=test_mac_engine_grid GRID=24 ACC_W=40
 
 test-goc:
 	$(MAKE) TOP=ane_epilogue_goc TEST=test_epilogue_goc

@@ -1,5 +1,6 @@
 // Testbench top: psram_ctrl wired to the PSRAM behavioral model.
 module psram_ctrl_tb #(
+    parameter int QUAD           = 1,
     parameter int POWERUP_CYCLES = 16
 ) (
     input  logic        clk,
@@ -13,18 +14,15 @@ module psram_ctrl_tb #(
     output logic        busy,
     output logic        psram_sclk,
     output logic        psram_cs_n,
+    output logic        reset_done,
     output logic [31:0] n_bursts,
     output logic [31:0] n_bytes_written,
     output logic [31:0] n_bytes_read,
     output logic [31:0] errors
 );
-    /* verilator lint_off UNUSEDSIGNAL */  // io_out[1] is MISO, never driven
-    logic [3:0] io_out, io_oe;
-    /* verilator lint_on UNUSEDSIGNAL */
-    logic [3:0] io_in;
-    logic       miso;
+    logic [3:0] io_out, io_oe, io_in, sio_d, oe_d;
 
-    psram_ctrl #(.POWERUP_CYCLES(POWERUP_CYCLES)) u_ctrl (
+    psram_ctrl #(.QUAD(QUAD), .POWERUP_CYCLES(POWERUP_CYCLES)) u_ctrl (
         .clk(clk), .rst_n(rst_n), .start(start), .addr(addr), .wstrb(wstrb),
         .wdata(wdata), .rdata(rdata), .done(done), .busy(busy),
         .psram_sclk(psram_sclk), .psram_cs_n(psram_cs_n),
@@ -32,11 +30,12 @@ module psram_ctrl_tb #(
     );
 
     psram_model u_mem (
-        .sclk(psram_sclk), .cs_n(psram_cs_n), .mosi(io_out[0]), .miso(miso),
+        .sclk(psram_sclk), .cs_n(psram_cs_n), .sio_m(io_out), .oe_m(io_oe),
+        .sio_d(sio_d), .oe_d(oe_d), .reset_done(reset_done),
         .n_bursts(n_bursts), .n_bytes_written(n_bytes_written),
         .n_bytes_read(n_bytes_read), .errors(errors)
     );
 
-    // Pads: driven pins loop back, io1 comes from the device.
-    assign io_in = {io_out[3:2], miso, io_out[0]} & {io_oe[3:2], 1'b1, io_oe[0]};
+    // Pads: each line carries whichever side drives it.
+    assign io_in = (oe_d & sio_d) | (~oe_d & io_oe & io_out);
 endmodule

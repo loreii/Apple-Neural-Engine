@@ -36,8 +36,10 @@ A buffer smaller than the dot-product length needs the feeder to stream
 activations in chunks (from the external PSRAM). The current feeder loads
 the whole vector first, so the smaller rows are area figures only.
 
-## Known issue
+## Latches (fixed)
 
-`ane_fp16_adder` synthesizes with latches: sv2v turns the `break` in its
-normalization loop into a conditionally assigned variable. Latches must be
-removed before tapeout.
+`ane_fp16_adder` used to synthesize with latches: sv2v turned the `break` in
+its normalization loop into a conditionally assigned variable. The loop now
+scans upward with the last hit winning, which yields the same leading-zero
+count. Proven identical to the original on all 2^32 input pairs
+(`make -C sim/equiv adder`); the SoC synthesizes with 0 latches.

@@ -103,9 +103,11 @@ worst case went from 9.2e-3 to 5.3e-4 relative error at 2^-20.
 
 ## Work items, in order
 
-1. Fix latches in `ane_fp16_adder` (sv2v `break` conversion).
-2. (Optional) accumulator grid parameter, default 2^-16.
-3. Quad mode in `psram_ctrl`; second controller instance.
+1. ~~Fix latches in `ane_fp16_adder`.~~ Done; equivalent on all 2^32 inputs.
+2. ~~Accumulator grid parameter.~~ Done: `GRID`, `ACC_W` on `mac_engine`
+   (defaults = M2, equivalent on all inputs; 20/32 and 24/40 tested).
+3. ~~Quad mode in `psram_ctrl`.~~ Done, with the datasheet reset sequence.
+   The second controller instance comes with the DMA engine (step 4).
 4. Stream/DMA engine; feeder reworked to chunked, double-buffered activations.
 5. Weight FIFO and weight-broadcast (batched) mode; feed the existing
    int4-palette and sparse formats from PSRAM.

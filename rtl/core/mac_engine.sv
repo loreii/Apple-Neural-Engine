@@ -4,7 +4,13 @@
 //   S2: Fixed-point integer accumulator (`m2_accum`, registered feedback loop)
 //   S3: Fixed-point -> fp16 output converter (`m2_to_fp16`, registered)
 //   S4: Post-conversion scale + ReLU/LUT epilogue (`ane_epilogue_goc`, registered output)
-module mac_engine (
+// Parameters (defaults = measured Apple M2, bit-exact):
+//   GRID  accumulator grid step 2^-GRID (16..24)
+//   ACC_W accumulator width in bits (sum saturates at +/-2^(ACC_W-1) units)
+module mac_engine #(
+    parameter int GRID  = 16,
+    parameter int ACC_W = 32
+) (
     input  logic        clk,
     input  logic        rst_n,
 
@@ -83,16 +89,16 @@ module mac_engine (
     // -------------------------------------------------------------------------
     // Stage S1: 4x Lane `m2_prod` + Bias `m2_prod(bias, 1.0)` (1 cycle)
     // -------------------------------------------------------------------------
-    logic signed [33:0] comb_p [4];
+    logic signed [ACC_W+1:0] comb_p [4];
     logic [3:0]         comb_inf;
     logic [3:0]         comb_inf_neg;
-    logic signed [33:0] comb_bias_units;
+    logic signed [ACC_W+1:0] comb_bias_units;
     logic               comb_bias_inf;
     logic               comb_bias_inf_neg;
 
     generate
         for (i = 0; i < 4; i++) begin : gen_prod
-            m2_prod u_prod (
+            m2_prod #(.GRID(GRID), .ACC_W(ACC_W)) u_prod (
                 .x      (s0_x_bus[16*i +: 16]),
                 .w      (s0_w_bus[16*i +: 16]),
                 .p      (comb_p[i]),
@@ -102,7 +108,7 @@ module mac_engine (
         end
     endgenerate
 
-    m2_prod u_bias_prod (
+    m2_prod #(.GRID(GRID), .ACC_W(ACC_W)) u_bias_prod (
         .x      (s0_bias),
         .w      (16'h3C00),     // fp16 1.0
         .p      (comb_bias_units),
@@ -112,10 +118,10 @@ module mac_engine (
 
     logic               s1_valid;
     logic               s1_last;
-    logic signed [33:0] s1_p [4];
+    logic signed [ACC_W+1:0] s1_p [4];
     logic [3:0]         s1_inf;
     logic [3:0]         s1_inf_neg;
-    logic signed [33:0] s1_bias_units;
+    logic signed [ACC_W+1:0] s1_bias_units;
     logic               s1_bias_inf;
     logic               s1_bias_inf_neg;
 
@@ -125,11 +131,11 @@ module mac_engine (
             s1_last         <= 1'b0;
             s1_inf          <= 4'd0;
             s1_inf_neg      <= 4'd0;
-            s1_bias_units   <= 34'sd0;
+            s1_bias_units   <= '0;
             s1_bias_inf     <= 1'b0;
             s1_bias_inf_neg <= 1'b0;
             for (int k = 0; k < 4; k++) begin
-                s1_p[k] <= 34'sd0;
+                s1_p[k] <= '0;
             end
         end else begin
             s1_valid <= s0_valid;
@@ -153,7 +159,7 @@ module mac_engine (
     logic               clear_next;
     logic               s2_valid;
     logic               s2_last;
-    logic signed [31:0] acc_units;
+    logic signed [ACC_W-1:0] acc_units;
     logic [1:0]         acc_st;
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -170,7 +176,7 @@ module mac_engine (
         end
     end
 
-    m2_accum u_accum (
+    m2_accum #(.ACC_W(ACC_W)) u_accum (
         .clk         (clk),
         .rst_n       (rst_n),
         .valid       (s1_valid),
@@ -193,7 +199,7 @@ module mac_engine (
     logic        s3_valid;
     logic        s3_last;
 
-    m2_to_fp16 u_conv (
+    m2_to_fp16 #(.GRID(GRID), .ACC_W(ACC_W)) u_conv (
         .acc(acc_units),
         .st (acc_st),
         .y  (comb_fp16)

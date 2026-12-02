@@ -20,11 +20,9 @@ module ane_soc_tb #(
     output logic [31:0] psram_bytes_read,
     output logic [31:0] psram_errors
 );
-    logic       psram_sclk, miso;
-    /* verilator lint_off UNUSEDSIGNAL */  // io_out[1] is MISO, never driven
-    logic [3:0] io_out, io_oe;
-    /* verilator lint_on UNUSEDSIGNAL */
-    logic [3:0] io_in;
+    logic       psram_sclk;
+    logic       psram_reset_done;
+    logic [3:0] io_out, io_oe, io_in, sio_d, oe_d;
 
     ane_soc #(
         .NUM_TILES(NUM_TILES), .UART_CLK_DIV(UART_CLK_DIV),
@@ -40,10 +38,16 @@ module ane_soc_tb #(
     );
 
     psram_model u_mem (
-        .sclk(psram_sclk), .cs_n(psram_cs_n), .mosi(io_out[0]), .miso(miso),
+        .sclk(psram_sclk), .cs_n(psram_cs_n), .sio_m(io_out), .oe_m(io_oe),
+        .sio_d(sio_d), .oe_d(oe_d), .reset_done(psram_reset_done),
         .n_bursts(psram_bursts), .n_bytes_written(psram_bytes_written),
         .n_bytes_read(psram_bytes_read), .errors(psram_errors)
     );
 
-    assign io_in = {io_out[3:2], miso, io_out[0]} & {io_oe[3:2], 1'b1, io_oe[0]};
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_reset_done;
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign unused_reset_done = psram_reset_done;
+
+    assign io_in = (oe_d & sio_d) | (~oe_d & io_oe & io_out);
 endmodule
