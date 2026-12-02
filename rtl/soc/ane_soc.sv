@@ -1,7 +1,8 @@
 module ane_soc #(
     parameter int NUM_TILES      = 4,
     parameter int UART_CLK_DIV   = 234,  // 234 for 27 MHz / 115200 baud; use 2 in fast simulation
-    parameter int POWERUP_CYCLES = 7500  // external PSRAM power-up wait (150 us at 50 MHz)
+    parameter int POWERUP_CYCLES = 7500, // external PSRAM power-up wait (150 us at 50 MHz)
+    parameter int FEEDER_BEATS   = 512   // on-chip activation buffer depth (beats of 4 x fp16)
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -171,7 +172,7 @@ module ane_soc #(
 
     ane_feeder #(
         .NUM_TILES (NUM_TILES),
-        .BRAM_BEATS(512)
+        .BRAM_BEATS(FEEDER_BEATS)
     ) u_feeder (
         .clk          (clk),
         .rst_n        (rst_n),
