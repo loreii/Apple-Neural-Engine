@@ -34,18 +34,30 @@ SRCS_ane_prog_mem        := $(RTL_DIR)/soc/ane_prog_mem.sv
 SRCS_ane_feeder          := \
 	$(RTL_DIR)/soc/ane_feeder.sv \
 	$(SRCS_mac_engine)
+SRCS_psram_ctrl          := $(RTL_DIR)/soc/psram_ctrl.sv
 SRCS_ane_soc             := \
 	$(RTL_DIR)/soc/ane_soc.sv \
 	$(RTL_DIR)/soc/ane_prog_mem.sv \
+	$(RTL_DIR)/soc/psram_ctrl.sv \
 	$(RTL_DIR)/soc/ane_uart_tx.sv \
 	$(RTL_DIR)/soc/picorv32.v \
 	$(SRCS_ane_feeder)
-SRCS_tang_nano_20k_top   := \
-	$(abspath $(RTL_DIR)/../fpga/tang_nano_20k_top.sv) \
+
+# Simulation-only tops: RTL + external PSRAM behavioral model
+MODELS_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/models)
+SRCS_psram_ctrl_tb       := \
+	$(MODELS_DIR)/psram_ctrl_tb.sv \
+	$(MODELS_DIR)/psram_model.sv \
+	$(SRCS_psram_ctrl)
+SRCS_ane_soc_tb          := \
+	$(MODELS_DIR)/ane_soc_tb.sv \
+	$(MODELS_DIR)/psram_model.sv \
 	$(SRCS_ane_soc)
 
-# Verified, lint-clean top modules
-VERIFIED_TOPS := ane_fp16_unpack m2_prod m2_to_fp16 m2_accum m2_fp16_mul_away ane_epilogue_goc mac_engine top ane_uart_tx ane_prog_mem ane_feeder ane_soc tang_nano_20k_top
+# Verified, lint-clean top modules (synthesizable RTL only).
+# tang_nano_20k_top is retired on this branch: the ASIC target replaces the
+# FPGA board wrapper, and ane_soc now exposes external-PSRAM pins.
+VERIFIED_TOPS := ane_fp16_unpack m2_prod m2_to_fp16 m2_accum m2_fp16_mul_away ane_epilogue_goc mac_engine top ane_uart_tx ane_prog_mem psram_ctrl ane_feeder ane_soc
 
 VERILOG_SOURCES ?= $(SRCS_$(TOP))
 ifeq ($(strip $(VERILOG_SOURCES)),)
@@ -65,7 +77,7 @@ export PYTHONPATH := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..):$(PYTHONP
 
 include $(shell cocotb-config --makefiles)/Makefile.sim
 
-.PHONY: lint lint-top lint-all test test-goc test-m2-prod test-m2-conv test-m2-accum test-m2-mac test-soc waves
+.PHONY: lint lint-top lint-all test test-psram test-goc test-m2-prod test-m2-conv test-m2-accum test-m2-mac test-soc waves
 
 lint:
 	@for top in $(VERIFIED_TOPS); do \
@@ -86,7 +98,11 @@ test:
 	$(MAKE) TOP=ane_epilogue_goc TEST=test_epilogue_goc
 	$(MAKE) TOP=mac_engine TEST=test_mac_engine_m2
 	$(MAKE) TOP=top TEST=test_fpga_top
-	$(MAKE) TOP=ane_soc TEST=test_ane_soc
+	$(MAKE) TOP=psram_ctrl_tb TEST=test_psram_ctrl
+	$(MAKE) TOP=ane_soc_tb TEST=test_ane_soc
+
+test-psram:
+	$(MAKE) TOP=psram_ctrl_tb TEST=test_psram_ctrl
 
 test-goc:
 	$(MAKE) TOP=ane_epilogue_goc TEST=test_epilogue_goc
@@ -104,7 +120,7 @@ test-m2-mac:
 	$(MAKE) TOP=mac_engine TEST=test_mac_engine_m2
 
 test-soc:
-	$(MAKE) TOP=ane_soc TEST=test_ane_soc
+	$(MAKE) TOP=ane_soc_tb TEST=test_ane_soc
 
 waves:
 	gtkwave dump.fst &

@@ -1,9 +1,16 @@
 module ane_soc #(
-    parameter int NUM_TILES    = 4,
-    parameter int UART_CLK_DIV = 234  // 234 for 27 MHz / 115200 baud; use 2 in fast simulation
+    parameter int NUM_TILES      = 4,
+    parameter int UART_CLK_DIV   = 234,  // 234 for 27 MHz / 115200 baud; use 2 in fast simulation
+    parameter int POWERUP_CYCLES = 7500  // external PSRAM power-up wait (150 us at 50 MHz)
 ) (
     input  logic        clk,
     input  logic        rst_n,
+    // External PSRAM (program data / stack). Quad-capable pin set, SPI mode used.
+    output logic        psram_sclk,
+    output logic        psram_cs_n,
+    output logic [3:0]  psram_io_out,
+    output logic [3:0]  psram_io_oe,
+    input  logic [3:0]  psram_io_in,
     output logic        uart_tx,
     output logic        uart_byte_valid,
     output logic [7:0]  uart_byte_data,
@@ -90,9 +97,14 @@ module ane_soc #(
     // 2. Address Decode
     // -------------------------------------------------------------------------
     logic is_prog, is_bram, is_feed, is_uart;
+    logic is_rom, is_xram;
     logic bus_req, bus_we;
 
     assign is_prog = (mem_addr[31:28] == 4'h0);
+    // 0x0000_0000..0x0000_03FF: on-chip firmware ROM (256 words)
+    // 0x0000_0400..0x00FF_FFFF: external PSRAM (data + stack)
+    assign is_rom  = is_prog && (mem_addr[27:10] == 18'd0);
+    assign is_xram = is_prog && !is_rom;
     assign is_bram = (mem_addr[31:28] == 4'h1);
     assign is_feed = (mem_addr[31:28] == 4'h2);
     assign is_uart = (mem_addr[31:28] == 4'h3);
@@ -101,17 +113,41 @@ module ane_soc #(
     assign bus_we  = bus_req && (|mem_wstrb);
 
     // -------------------------------------------------------------------------
-    // 3. Program / Stack Memory (0x0000_0000 .. 0x0000_0FFF)
+    // 3a. Firmware ROM (0x0000_0000 .. 0x0000_03FF), read-only, on-chip logic
     // -------------------------------------------------------------------------
     logic [31:0] prog_rdata;
 
     ane_prog_mem u_prog_mem (
         .clk      (clk),
-        .we       (bus_we && is_prog),
-        .wstrb    (mem_wstrb),
-        .word_addr(mem_addr[11:2]),
-        .wdata    (mem_wdata),
+        .word_addr(mem_addr[9:2]),
         .rdata    (prog_rdata)
+    );
+
+    // -------------------------------------------------------------------------
+    // 3b. External PSRAM (0x0000_0400 .. 0x00FF_FFFF), replaces on-chip RAM
+    // -------------------------------------------------------------------------
+    logic        xram_start, xram_pending, xram_done, xram_busy;
+    logic [31:0] xram_rdata;
+
+    assign xram_start = bus_req && is_xram && !xram_pending && !xram_busy;
+
+    psram_ctrl #(
+        .POWERUP_CYCLES(POWERUP_CYCLES)
+    ) u_psram (
+        .clk         (clk),
+        .rst_n       (rst_n),
+        .start       (xram_start),
+        .addr        ({mem_addr[23:2], 2'b00}),
+        .wstrb       (mem_wstrb),
+        .wdata       (mem_wdata),
+        .rdata       (xram_rdata),
+        .done        (xram_done),
+        .busy        (xram_busy),
+        .psram_sclk  (psram_sclk),
+        .psram_cs_n  (psram_cs_n),
+        .psram_io_out(psram_io_out),
+        .psram_io_oe (psram_io_oe),
+        .psram_io_in (psram_io_in)
     );
 
     // -------------------------------------------------------------------------
@@ -178,21 +214,35 @@ module ane_soc #(
     );
 
     // -------------------------------------------------------------------------
-    // 6. Bus Read Mux & 1-Cycle Acknowledge
+    // 6. Bus Read Mux & Acknowledge
+    //    On-chip targets: 1-cycle acknowledge (unchanged).
+    //    External PSRAM: acknowledge when the controller reports done.
     // -------------------------------------------------------------------------
     logic        prog_read_q;
+    logic        xram_read_q;
     logic [31:0] mmio_rdata_q;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             mem_ready    <= 1'b0;
             prog_read_q  <= 1'b0;
+            xram_read_q  <= 1'b0;
+            xram_pending <= 1'b0;
             mmio_rdata_q <= 32'd0;
         end else begin
             mem_ready <= 1'b0;
-            if (bus_req) begin
+            if (xram_start) begin
+                xram_pending <= 1'b1;
+            end
+            if (xram_pending && xram_done) begin
+                xram_pending <= 1'b0;
+                mem_ready    <= 1'b1;
+                prog_read_q  <= 1'b0;
+                xram_read_q  <= 1'b1;
+            end else if (bus_req && !is_xram) begin
                 mem_ready   <= 1'b1;
-                prog_read_q <= is_prog;
+                xram_read_q <= 1'b0;
+                prog_read_q <= is_rom;
                 if (is_feed) begin
                     mmio_rdata_q <= 32'd0;
                     if (mem_addr[7:2] == 6'h00) begin
@@ -221,6 +271,7 @@ module ane_soc #(
         end
     end
 
-    assign mem_rdata = prog_read_q ? prog_rdata : mmio_rdata_q;
+    assign mem_rdata = xram_read_q ? xram_rdata :
+                       prog_read_q ? prog_rdata : mmio_rdata_q;
 
 endmodule

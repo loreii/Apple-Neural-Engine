@@ -30,7 +30,12 @@ async def _decode_uart_pin_bytes(dut, num_bytes: int, clk_div: int) -> list[int]
 
 @cocotb.test()
 async def test_soc_picorv32_4tile_prints_5120(dut):
-    """Boot PicoRV32 SoC with 4 M2 mac_engine tiles; verify [4096]+[1]*1024 returns 5120 (0x6D00) over UART."""
+    """Boot PicoRV32 SoC with 4 M2 mac_engine tiles; verify [4096]+[1]*1024 returns 5120 (0x6D00) over UART.
+
+    Runs on `ane_soc_tb` (SoC + external PSRAM model). The firmware's boot
+    self-test writes and reads the external RAM through the CPU bus first; a
+    failure there prints 'X' instead of the result.
+    """
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
 
     dut.rst_n.value = 0
@@ -45,7 +50,8 @@ async def test_soc_picorv32_4tile_prints_5120(dut):
     saw_feeder_busy = False
     saw_feeder_done = False
 
-    max_cycles = 35000 + (60 * clk_div)
+    # Extra budget: PSRAM power-up wait plus the boot RAM self-test.
+    max_cycles = 35000 + (60 * clk_div) + int(dut.POWERUP_CYCLES.value) + 2000
     for cyc in range(max_cycles):
         await RisingEdge(dut.clk)
         assert int(dut.cpu_trap.value) == 0, f"PicoRV32 trapped at cycle {cyc}"
@@ -76,3 +82,13 @@ async def test_soc_picorv32_4tile_prints_5120(dut):
     )
     assert strobe_str == "5120\r\n", f"Expected UART byte stream '5120\\r\\n', got {strobe_str!r}"
     assert pin_str == "5120\r\n", f"Expected physical uart_tx pin waveform '5120\\r\\n', got {pin_str!r}"
+
+    # The boot self-test must have reached the external RAM:
+    #   sw (1 burst, 4 bytes), lw, sb (1 burst, 1 byte), lw, lbu  -> 5 bursts.
+    bursts = int(dut.psram_bursts.value)
+    written = int(dut.psram_bytes_written.value)
+    errors = int(dut.psram_errors.value)
+    cocotb.log.info(f"External PSRAM: {bursts} bursts, {written} bytes written, {errors} protocol errors")
+    assert errors == 0, f"PSRAM model reported {errors} protocol errors"
+    assert bursts == 5, f"Expected 5 PSRAM bursts from the boot self-test, saw {bursts}"
+    assert written == 5, f"Expected 5 bytes written to PSRAM (one word + one byte), saw {written}"
