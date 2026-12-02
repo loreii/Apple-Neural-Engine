@@ -5,10 +5,9 @@ core 3048 x 1647 um = 5.02 mm². Pads available to the design: 46 bidir,
 4 input, 4 analog, plus clk and rst_n. Process GF180MCU (`gf180mcuD`),
 cells `gf180mcu_fd_sc_mcu7t5v0`, 25 MHz (template default).
 
-Purpose: a test vehicle. It proves the M2-compatible MAC on silicon, the
-external-memory streaming path, and the weight-compression formats. It is not
-an inference engine for Qwen3.8-Flash-Next: that model needs tens of GB of
-weights at GB/s, and this chip has ~6 MB/s of memory bandwidth.
+Purpose: port the ANE (the M2-matched MAC core and its RISC-V SoC) from the
+Tang Nano FPGA to an ASIC, with RAM moved off-chip. The chip should keep the
+M2 arithmetic bit-exact, so the existing silicon vectors remain the reference.
 
 ## Blocks
 
@@ -57,26 +56,27 @@ Two consequences for the design:
    vector to all tiles, each with its own weight. Flipping that (one weight
    stream broadcast to all 4 tiles, each tile holding a different activation
    vector: 4 tokens or 4 conv positions) reuses every fetched weight 4 times.
-2. **Weight compression is a bandwidth feature.** The 4-bit palette format
-   moves 4x more weights per PSRAM byte than fp16; ternary (SiLens) moves 8x.
-   Earlier measurements: ternary with one global scale is too lossy for the
-   LLM (cosine 0.82); group-wise 3-bit reaches 0.985. A per-group scale in the
-   weight decoder is the useful addition.
+2. **Weight compression is a bandwidth feature.** The ANE's own 4-bit palette
+   format (16-entry fp16 LUT, already in `ane_fp16_unpack`) moves 4x more
+   weights per PSRAM byte than fp16, and its 1-bit sparse mask skips zeros.
+   Both are native ANE formats and should be kept. Any format beyond those
+   (per-group scales, ternary) is an extension, not part of the port.
 
 ## Arithmetic
 
-M2-compatible MAC kept. Accumulator grid becomes a parameter: 2^-16 (M2,
-keeps the 221k-vector replay passing) and 2^-20 for LLM use, same 32-bit
-accumulator. Measured on real layer-0 data: worst matmul (expert down_proj)
-goes from 9.2e-3 to 5.3e-4 relative error. See measure_m2_numerics.py.
+M2-compatible MAC kept, bit-exact by default. Optional: make the accumulator
+grid a parameter (2^-16 = M2; finer grids for workloads with small products),
+same 32-bit accumulator. One data point, from an LLM's layer-0 matmuls: the
+worst case went from 9.2e-3 to 5.3e-4 relative error at 2^-20.
 
 ## Work items, in order
 
 1. Fix latches in `ane_fp16_adder` (sv2v `break` conversion).
-2. Accumulator grid parameter, default 2^-16.
+2. (Optional) accumulator grid parameter, default 2^-16.
 3. Quad mode in `psram_ctrl`; second controller instance.
 4. Stream/DMA engine; feeder reworked to chunked, double-buffered activations.
-5. Weight FIFO and weight-broadcast (batched) mode; per-group-scale weight format.
+5. Weight FIFO and weight-broadcast (batched) mode; feed the existing
+   int4-palette and sparse formats from PSRAM.
 6. Host bridge (UART RX + bus master).
 7. Map `ane_soc` into the template's `chip_core` and assign pads.
 8. LibreLane place-and-route, static timing at 25 MHz, DRC/LVS.
@@ -84,7 +84,8 @@ goes from 9.2e-3 to 5.3e-4 relative error. See measure_m2_numerics.py.
 
 ## Open decisions
 
+- Target workload for the chip demo (sets batching and buffer sizes).
 - Weight-broadcast (batched) mode: yes/no. It changes the feeder and the tiles' inputs.
-- Weight formats in silicon: per-group scale, ternary, or both.
+- Weight formats: ANE-native only (fp16, int4 palette, sparse), or extensions too.
 - One or two PSRAMs (one saves 6 pads and a controller, halves bandwidth).
 - 4 tiles at ~44% density or 3 tiles at ~37%.
